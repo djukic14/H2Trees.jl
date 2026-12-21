@@ -14,10 +14,9 @@ using H2Trees
     X = raviartthomas(m)
     tree = buildtree(X; builder=TwoNTreeBuilder(; minhalfsize=λ / 10, minvalues=20))
 
-    disaggregationplan = H2Trees.DisaggregateTranslatePlan(
-        tree, H2Trees.TranslatingNodesIterator
-    )
-    aggregationplan = H2Trees.AggregateTranslatePlan(tree, H2Trees.TranslatingNodesIterator)
+    interactions = H2Trees.blockinteractions(tree)
+    disaggregationplan = H2Trees.DisaggregateTranslatePlan(tree, interactions)
+    aggregationplan = H2Trees.AggregateTranslatePlan(tree, interactions)
 
     translationset = H2Trees.translations(
         tree, disaggregationplan, H2Trees.AllTranslations()
@@ -64,14 +63,10 @@ using H2Trees
         end
     end
 
-    for receivingnode in H2Trees.DepthFirstIterator(tree, 1)
-        for translatingnode in H2Trees.TranslatingNodesIterator(tree, receivingnode)
-            @test tfs[(receivingnode, translatingnode)] ≈
-                H2Trees.center(tree, receivingnode) -
-                  H2Trees.center(tree, translatingnode)
-            @test atfs[(receivingnode, translatingnode)] ≈
-                tfs[(receivingnode, translatingnode)]
-        end
+    for (receivingnode, translatingnode) in interactions.wellseparated
+        @test tfs[(receivingnode, translatingnode)] ≈
+            H2Trees.center(tree, receivingnode) - H2Trees.center(tree, translatingnode)
+        @test atfs[(receivingnode, translatingnode)] ≈ tfs[(receivingnode, translatingnode)]
     end
 end
 
@@ -83,10 +78,9 @@ end
     X = raviartthomas(m)
     tree = buildtree(X; builder=TwoNTreeBuilder(; minhalfsize=λ / 10, minvalues=30))
 
-    disaggregationplan = H2Trees.DisaggregateTranslatePlan(
-        tree, H2Trees.TranslatingNodesIterator
-    )
-    aggregationplan = H2Trees.AggregateTranslatePlan(tree, H2Trees.TranslatingNodesIterator)
+    interactions = H2Trees.blockinteractions(tree)
+    disaggregationplan = H2Trees.DisaggregateTranslatePlan(tree, interactions)
+    aggregationplan = H2Trees.AggregateTranslatePlan(tree, interactions)
 
     for TranslationTrait in
         [H2Trees.DirectionInvariancePerLevel(), H2Trees.DirectionInvariance()]
@@ -117,14 +111,12 @@ end
             end
         end
 
-        for receivingnode in H2Trees.DepthFirstIterator(tree, 1)
-            for translatingnode in H2Trees.TranslatingNodesIterator(tree, receivingnode)
-                @test tfs[(receivingnode, translatingnode)] ≈
-                    H2Trees.center(tree, receivingnode) -
-                      H2Trees.center(tree, translatingnode)
-                @test atfs[(receivingnode, translatingnode)] ≈
-                    tfs[(receivingnode, translatingnode)]
-            end
+        for (receivingnode, translatingnode) in interactions.wellseparated
+            @test tfs[(receivingnode, translatingnode)] ≈
+                H2Trees.center(tree, receivingnode) -
+                  H2Trees.center(tree, translatingnode)
+            @test atfs[(receivingnode, translatingnode)] ≈
+                tfs[(receivingnode, translatingnode)]
         end
     end
 end
@@ -148,11 +140,12 @@ end
         ),
     )
 
+    interactions = H2Trees.blockinteractions(tree)
     disaggregationplan = H2Trees.DisaggregateTranslatePlan(
-        H2Trees.testtree(tree), H2Trees.trialtree(tree), H2Trees.TranslatingNodesIterator
+        H2Trees.testtree(tree), H2Trees.trialtree(tree), interactions
     )
     aggregationplan = H2Trees.AggregateTranslatePlan(
-        H2Trees.trialtree(tree), H2Trees.testtree(tree), H2Trees.TranslatingNodesIterator
+        H2Trees.trialtree(tree), H2Trees.testtree(tree), interactions
     )
 
     translationinfo, translations = H2Trees.translations(
@@ -183,16 +176,11 @@ end
         end
     end
 
-    for receivingnode in H2Trees.DepthFirstIterator(H2Trees.testtree(tree), 1)
-        for translatingnode in H2Trees.TranslatingNodesIterator(
-            H2Trees.trialtree(tree), H2Trees.testtree(tree), receivingnode
-        )
-            @test tfs[(receivingnode, translatingnode)] ==
-                H2Trees.center(H2Trees.testtree(tree), receivingnode) -
-                  H2Trees.center(H2Trees.trialtree(tree), translatingnode)
-            @test atfs[(receivingnode, translatingnode)] ≈
-                tfs[(receivingnode, translatingnode)]
-        end
+    for (receivingnode, translatingnode) in interactions.wellseparated
+        @test tfs[(receivingnode, translatingnode)] ==
+            H2Trees.center(H2Trees.testtree(tree), receivingnode) -
+              H2Trees.center(H2Trees.trialtree(tree), translatingnode)
+        @test atfs[(receivingnode, translatingnode)] ≈ tfs[(receivingnode, translatingnode)]
     end
 end
 
@@ -216,11 +204,12 @@ end
         ),
     )
 
+    interactions = H2Trees.blockinteractions(tree)
     disaggregationplan = H2Trees.DisaggregateTranslatePlan(
-        H2Trees.testtree(tree), H2Trees.trialtree(tree), H2Trees.TranslatingNodesIterator
+        H2Trees.testtree(tree), H2Trees.trialtree(tree), interactions
     )
     aggregationplan = H2Trees.AggregateTranslatePlan(
-        H2Trees.trialtree(tree), H2Trees.testtree(tree), H2Trees.TranslatingNodesIterator
+        H2Trees.trialtree(tree), H2Trees.testtree(tree), interactions
     )
 
     for TranslationTrait in
@@ -252,16 +241,12 @@ end
             end
         end
 
-        for receivingnode in H2Trees.DepthFirstIterator(H2Trees.testtree(tree), 1)
-            for translatingnode in H2Trees.TranslatingNodesIterator(
-                H2Trees.trialtree(tree), H2Trees.testtree(tree), receivingnode
-            )
-                @test tfs[(receivingnode, translatingnode)] ≈
-                    H2Trees.center(H2Trees.testtree(tree), receivingnode) -
-                      H2Trees.center(H2Trees.trialtree(tree), translatingnode)
-                @test atfs[(receivingnode, translatingnode)] ≈
-                    tfs[(receivingnode, translatingnode)]
-            end
+        for (receivingnode, translatingnode) in interactions.wellseparated
+            @test tfs[(receivingnode, translatingnode)] ≈
+                H2Trees.center(H2Trees.testtree(tree), receivingnode) -
+                  H2Trees.center(H2Trees.trialtree(tree), translatingnode)
+            @test atfs[(receivingnode, translatingnode)] ≈
+                tfs[(receivingnode, translatingnode)]
         end
     end
 end
@@ -277,10 +262,9 @@ end
     X = raviartthomas(m)
     tree = buildtree(X; builder=TwoNTreeBuilder(; minhalfsize=λ / 10, minvalues=30))
 
-    disaggregationplan = H2Trees.DisaggregateTranslatePlan(
-        tree, H2Trees.TranslatingNodesIterator
-    )
-    aggregationplan = H2Trees.AggregateTranslatePlan(tree, H2Trees.TranslatingNodesIterator)
+    interactions = H2Trees.blockinteractions(tree)
+    disaggregationplan = H2Trees.DisaggregateTranslatePlan(tree, interactions)
+    aggregationplan = H2Trees.AggregateTranslatePlan(tree, interactions)
 
     TranslationTraits = [
         H2Trees.DirectionInvariancePerLevel(),
@@ -319,14 +303,12 @@ end
             end
         end
 
-        for receivingnode in H2Trees.DepthFirstIterator(tree, 1)
-            for translatingnode in H2Trees.TranslatingNodesIterator(tree, receivingnode)
-                @test tfs[(receivingnode, translatingnode)] ≈
-                    tfsgeneral[(receivingnode, translatingnode)] ≈
-                    H2Trees.center(tree, receivingnode) -
-                    H2Trees.center(tree, translatingnode) ≈
-                    atfs[(receivingnode, translatingnode)]
-            end
+        for (receivingnode, translatingnode) in interactions.wellseparated
+            @test tfs[(receivingnode, translatingnode)] ≈
+                tfsgeneral[(receivingnode, translatingnode)] ≈
+                H2Trees.center(tree, receivingnode) -
+                H2Trees.center(tree, translatingnode) ≈
+                atfs[(receivingnode, translatingnode)]
         end
     end
 
@@ -356,16 +338,13 @@ end
                 ),
             )
 
+            interactions2 = H2Trees.blockinteractions(tree2)
             disaggregationplan2 = H2Trees.DisaggregateTranslatePlan(
-                H2Trees.testtree(tree2),
-                H2Trees.trialtree(tree2),
-                H2Trees.TranslatingNodesIterator,
+                H2Trees.testtree(tree2), H2Trees.trialtree(tree2), interactions2
             )
 
             aggregationplan2 = H2Trees.AggregateTranslatePlan(
-                H2Trees.trialtree(tree2),
-                H2Trees.testtree(tree2),
-                H2Trees.TranslatingNodesIterator,
+                H2Trees.trialtree(tree2), H2Trees.testtree(tree2), interactions2
             )
 
             translationinfo2, translations2 = H2Trees.translations(
@@ -411,16 +390,12 @@ end
                 end
             end
 
-            for receivingnode in H2Trees.DepthFirstIterator(H2Trees.testtree(tree2), 1)
-                for translatingnode in H2Trees.TranslatingNodesIterator(
-                    H2Trees.trialtree(tree2), H2Trees.testtree(tree2), receivingnode
-                )
-                    @test tfs2[(receivingnode, translatingnode)] ≈
-                        tfsgeneral2[(receivingnode, translatingnode)] ≈
-                        H2Trees.center(H2Trees.testtree(tree2), receivingnode) -
-                        H2Trees.center(H2Trees.trialtree(tree2), translatingnode) ≈
-                        atfsgeneral2[(receivingnode, translatingnode)]
-                end
+            for (receivingnode, translatingnode) in interactions2.wellseparated
+                @test tfs2[(receivingnode, translatingnode)] ≈
+                    tfsgeneral2[(receivingnode, translatingnode)] ≈
+                    H2Trees.center(H2Trees.testtree(tree2), receivingnode) -
+                    H2Trees.center(H2Trees.trialtree(tree2), translatingnode) ≈
+                    atfsgeneral2[(receivingnode, translatingnode)]
             end
         end
     end

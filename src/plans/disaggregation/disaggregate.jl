@@ -17,12 +17,16 @@ end
 
 """
     DisaggregatePlan(tree, disaggregatenode)
+    DisaggregatePlan(tree, interactions::BlockInteractions)
 
 Build a `DisaggregatePlan` from `disaggregatenode(node)`.
 
 `disaggregatenode` marks nodes that store moments directly; nodes below a marked
 ancestor are included in the disaggregation traversal even when they do not
 store directly.
+
+When passed prepared interactions, stored nodes are selected from their
+well-separated pairs (translating nodes for aggregation, receiving nodes for disaggregation).
 
 This constructor is defined for non-`BlockTree` trees. For block trees, select
 the corresponding test or trial tree first.

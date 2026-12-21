@@ -31,10 +31,10 @@ plans = H2Trees.buildplans(
 nothing #hide
 ```
 
-`PlanBuilder`'s `translatingnodesiterator` and `aggregatenode` both default from `isnear`, so
+`PlanBuilder`'s interactions and `aggregatenode` both default from `isnear`, so
 overriding `isnear` alone (as above) keeps them consistent without reconstructing either by
-hand. Pass `translatingnodesiterator`/`aggregatenode` explicitly only when they need to differ
-from what `isnear` alone would produce.
+hand. Pass `aggregatenode` explicitly only when it needs to differ from what `isnear` alone
+would produce.
 
 In `AggregateMode()` the forward pair is:
 

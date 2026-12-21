@@ -45,7 +45,7 @@ nothing #hide
 
 `buildplans` dispatches on `tree`'s `treetrait`, so the same call builds Petrov plans here for
 a `BlockTree`, and Galerkin plans for a plain tree (see [Galerkin Plans](galerkinplans.md)).
-`PlanBuilder`'s `translatingnodesiterator` and `aggregatenode` both default from `isnear`, so
+`PlanBuilder`'s interactions and `aggregatenode` both default from `isnear`, so
 overriding `isnear` alone (as above) keeps them consistent without reconstructing either by hand.
 
 In `AggregateMode()` the forward pair is:

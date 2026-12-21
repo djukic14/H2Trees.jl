@@ -20,8 +20,8 @@ using H2Trees
         builder=SimpleHybridTreeBuilder(; hybridhalfsize=λ / 5),
     )
 
-    TFIterator = H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())(tree)
-    aggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, TFIterator)
+    interactions = H2Trees.blockinteractions(tree; isnear=H2Trees.isnear())
+    aggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, interactions)
     upperplan, lowerplan = H2Trees.splitplan(tree, aggregatetranslateplan)
 
     @test H2Trees.levels(upperplan) == H2Trees.hybridlevel(tree):-1:3
@@ -87,7 +87,7 @@ end
     )
 
     disaggregationplan = H2Trees.DisaggregateTranslatePlan(
-        tree, H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())(tree)
+        tree, H2Trees.blockinteractions(tree; isnear=H2Trees.isnear())
     )
 
     upperplan, lowerplan = H2Trees.splitplan(tree, disaggregationplan)

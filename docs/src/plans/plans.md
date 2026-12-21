@@ -12,7 +12,7 @@ dispatching automatically on which one `tree` is.
 Independent of Galerkin or Petrov formulation, plan construction uses:
 
 - A tree representation for test and trial spaces.
-- A translating-nodes iterator that separates near and far interactions.
+- A near criterion (`isnear`) that separates near and well-separated interactions.
 - A node-selection rule (`aggregatenode`) that marks translating nodes.
 - An aggregation mode that chooses the forward aggregation/disaggregation pattern.
 
@@ -52,6 +52,20 @@ extended = merge(plans, (label=:forward,))
     Older code that only accessed plan fields by name should continue to work.
     Code that dispatches on `NamedTuple` should convert explicitly with
     `NamedTuple(plans)`.
+
+## Interactions
+
+[`buildplans`](@ref) computes the near and well-separated node pairs once using
+[`blockinteractions`](@ref). Translation and traversal plans reuse the well-separated pairs.
+The interactions are stored in `plans.blockinteractions`, also accessible through
+`blockinteractions(plans)`, and are not part of the tuple entries listed above.
+
+`H2Trees.nearinteractions(plans)` builds the `(values, nearvalues)` index lists from the
+stored near pairs without another geometric traversal:
+
+```julia
+values, nearvalues = H2Trees.nearinteractions(plans)
+```
 
 ## Aggregation Modes
 

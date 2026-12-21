@@ -82,29 +82,4 @@ end
     @test H2Trees.leaves(tree, someleaf) == [someleaf]
 end
 
-@testset "istranslatingnode is false where nothing is well separated" begin
-    points = [SVector(0.25 * i, 0.25 * j, 0.25 * k) for i in 0:3 for j in 0:3 for k in 0:3]
-    tree = H2Trees.buildtree(points; builder=H2Trees.TwoNTreeBuilder(; minvalues=2))
-
-    # The root has no parent, so nothing can be well separated from it.
-    @test !H2Trees.istranslatingnode(tree, H2Trees.root(tree))
-    # `0` is the "no such node" sentinel and must answer without touching the tree.
-    @test !H2Trees.istranslatingnode(tree, 0)
-
-    # And it must agree with the iterator it is a shortcut for, on every node.
-    for node in H2Trees.depthfirstnodes(tree)
-        @test H2Trees.istranslatingnode(tree, node) ==
-            !isempty(collect(H2Trees.TranslatingNodesIterator(tree, node)))
-    end
-end
-
-@testset "mintranslationlevel falls back to the finest level" begin
-    # A tree small enough that no pair is ever well separated: the documented fallback is the
-    # last level rather than an error or a wrong `0`.
-    points = [SVector(0.01 * i, 0.0, 0.0) for i in 0:9]
-    tree = H2Trees.buildtree(points; builder=H2Trees.TwoNTreeBuilder(; minvalues=100))
-    @test all(!H2Trees.istranslatingnode(tree, n) for n in H2Trees.depthfirstnodes(tree))
-    @test H2Trees.mintranslationlevel(tree) == H2Trees.levels(tree)[end]
-end
-
 end # module TestAccessors

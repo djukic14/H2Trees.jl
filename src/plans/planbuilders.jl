@@ -21,21 +21,18 @@ struct PetrovPlanFamily <: AbstractPlanFamily end
 
 """
     PlanBuilder(; aggregationmode=AggregateMode(), isnear=H2Trees.isnear(),
-        translatingnodesiterator=WellSeparatedIterator(; isnear=isnear),
-        aggregatenode=istranslatingnode(; TranslatingNodesIterator=translatingnodesiterator),
+        aggregatenode=nothing,
         checkadmissibility=false)
 
 Construction settings for [`buildplans`](@ref).
 
-`translatingnodesiterator` and `aggregatenode` both default from `isnear`, so overriding `isnear`
-alone (rather than reconstructing all three by hand) keeps them consistent. Passing an explicit
-`translatingnodesiterator`/`aggregatenode` overrides the chained default, e.g. to decouple the
-near/far classification used for translation from the one used elsewhere.
+`isnear` defines the near/well-separated partition stored in the returned [`PlanSet`](@ref).
+With `aggregatenode=nothing`, stored nodes are selected from that partition. Pass
+an aggregation predicate to override this node selection.
 """
-struct PlanBuilder{A,I,TNI,AN,C}
+struct PlanBuilder{A,I,AN,C}
     aggregationmode::A
     isnear::I
-    translatingnodesiterator::TNI
     aggregatenode::AN
     checkadmissibility::C
 end
@@ -43,21 +40,21 @@ end
 function PlanBuilder(;
     aggregationmode=AggregateMode(),
     isnear=isnear(),
-    translatingnodesiterator=WellSeparatedIterator(; isnear=isnear),
-    aggregatenode=istranslatingnode(; TranslatingNodesIterator=translatingnodesiterator),
+    aggregatenode=nothing,
     checkadmissibility=false,
 )
-    return PlanBuilder(
-        aggregationmode, isnear, translatingnodesiterator, aggregatenode, checkadmissibility
-    )
+    return PlanBuilder(aggregationmode, isnear, aggregatenode, checkadmissibility)
 end
 
 """
     PlanSet(; trialaggregationplan, testdisaggregationplan, testaggregationplan,
         trialdisaggregationplan, relevantlevels, tree, mintranslationlevel=nothing,
-        family)
+        family, blockinteractions)
 
 Concrete container returned by [`buildplans`](@ref).
+
+`blockinteractions` stores the near and well-separated node pairs used to construct
+the translation and traversal plans.
 
 `PlanSet` behaves like the named tuple used by the older API: it supports
 iteration, `keys`, `values`, `pairs`, symbol indexing, `NamedTuple(plans)`, and
@@ -72,6 +69,7 @@ struct PlanSet{TrA,TeD,TeA,TrD,L,T,F}
     tree::T
     mintranslationlevel::Union{Int,Nothing}
     family::F
+    blockinteractions::BlockInteractions
 end
 
 function PlanSet(;
@@ -83,6 +81,7 @@ function PlanSet(;
     tree,
     mintranslationlevel=nothing,
     family,
+    blockinteractions,
 )
     return PlanSet(
         trialaggregationplan,
@@ -93,8 +92,16 @@ function PlanSet(;
         tree,
         mintranslationlevel,
         family,
+        blockinteractions,
     )
 end
+
+"""
+    blockinteractions(plans::PlanSet)
+
+Return the stored near and well-separated node pairs without traversing the tree.
+"""
+blockinteractions(plans::PlanSet) = plans.blockinteractions
 
 """
     trialaggregationplan(plans)
@@ -249,6 +256,7 @@ function Base.propertynames(plans::PlanSet, private::Bool=false)
         :relevantlevels,
         :tree,
         :family,
+        :blockinteractions,
     )
     if ispetrov(plans)
         names = (names..., :mintranslationlevel)
@@ -288,31 +296,114 @@ Base.NamedTuple(plans::PlanSet) = _astuple(plans)
 Base.merge(nt::NamedTuple, plans::PlanSet) = merge(nt, _astuple(plans))
 Base.merge(plans::PlanSet, nt::NamedTuple) = merge(_astuple(plans), nt)
 
+function _storenodepredicate(contexttree, ::AbstractTreeTrait, tree, other, aggregatenode)
+    return aggregatenode(contexttree)
+end
+
+function _storenodepredicate(contexttree, ::isBlockTree, tree, other, aggregatenode)
+    return PetrovAggregationFunctor(aggregatenode, contexttree, other, tree)
+end
+
+"""
+    _blockstorenodes(contexttree, tree, other, aggregatenode, flags)
+
+Return the stored-node flags of `tree`: the nodes marked in `flags` if `aggregatenode`
+is `nothing`, otherwise the nodes selected by `aggregatenode`.
+"""
+function _blockstorenodes(contexttree, tree, other, aggregatenode, flags)
+    isnothing(aggregatenode) && return flags
+    predicate = _storenodepredicate(
+        contexttree, treetrait(contexttree), tree, other, aggregatenode
+    )
+    selected = zeros(Bool, length(flags))
+    offset = root(tree) - 1
+    for node in treeindex(tree).depthfirstnodes
+        selected[node - offset] = predicate(node)
+    end
+    return selected
+end
+
+function _blockplans(contexttree, interactions, aggregatenode, mode)
+    return _blockplans(
+        contexttree, treetrait(contexttree), interactions, aggregatenode, mode
+    )
+end
+
+function _blockplans(contexttree, ::AbstractTreeTrait, interactions, aggregatenode, mode)
+    return _blockplans(
+        contexttree, contexttree, contexttree, interactions, aggregatenode, mode
+    )
+end
+
+function _blockplans(contexttree, ::isBlockTree, interactions, aggregatenode, mode)
+    return _blockplans(
+        contexttree,
+        testtree(contexttree),
+        trialtree(contexttree),
+        interactions,
+        aggregatenode,
+        mode,
+    )
+end
+
+"""
+    _blockplans(contexttree, test, trial, interactions, aggregatenode, ::AggregateMode)
+
+Build the forward plan pair for aggregate-then-translate mode.
+
+The upward side is an [`AggregatePlan`](@ref); far-field translations are stored
+on the downward [`DisaggregateTranslatePlan`](@ref).
+"""
+function _blockplans(contexttree, test, trial, interactions, aggregatenode, ::AggregateMode)
+    dicts, translatingflags, receivingflags = _blocktranslationdata(
+        test, trial, interactions, test
+    )
+    stored = _blockstorenodes(contexttree, trial, test, aggregatenode, translatingflags)
+    return _buildstorednodeplan(AggregateStoredNodeBuild(), trial, stored),
+    _buildtranslateplan(DisaggregateTranslateBuild(), test, dicts, receivingflags)
+end
+
+"""
+    _blockplans(contexttree, test, trial, interactions, aggregatenode, ::AggregateTranslateMode)
+
+Build the forward plan pair for aggregate-translate mode.
+
+The upward side is an [`AggregateTranslatePlan`](@ref); the matching downward
+side is a non-translating [`DisaggregatePlan`](@ref).
+"""
+function _blockplans(
+    contexttree, test, trial, interactions, aggregatenode, ::AggregateTranslateMode
+)
+    dicts, translatingflags, receivingflags = _blocktranslationdata(
+        test, trial, interactions, trial
+    )
+    stored = _blockstorenodes(contexttree, test, trial, aggregatenode, receivingflags)
+    return _buildtranslateplan(AggregateTranslateBuild(), trial, dicts, translatingflags),
+    _buildstorednodeplan(DisaggregateStoredNodeBuild(), test, stored)
+end
 """
     buildplans(tree; builder=PlanBuilder())
 
 Build Galerkin plans for a single tree or Petrov plans for a block tree.
 
-`builder` controls the aggregation mode, near/far predicate, translating-node
-iterator, stored-node predicate, and optional admissibility check. When
+The near/well-separated partition is built first using `builder.isnear` and
+stored in `plans.blockinteractions`. Translation and traversal plans are built from
+the stored well-separated pairs.
+
+`builder` controls the aggregation mode, near/well-separated predicate,
+stored-node predicate, and optional admissibility check. When
 `builder.checkadmissibility` is true, the generated plan set is validated with
 [`checkadmissibility`](@ref) before it is returned.
 """
 function buildplans(tree; builder::PlanBuilder=PlanBuilder())
+    interactions = blockinteractions(tree; isnear=builder.isnear)
+    forwardplans = _blockplans(
+        tree, interactions, builder.aggregatenode, builder.aggregationmode
+    )
     plans = if treetrait(tree) isa isBlockTree
-        _buildpetrovplans(
-            tree,
-            builder.aggregatenode,
-            builder.translatingnodesiterator,
-            builder.aggregationmode,
-        )
+        _buildpetrovplans(tree, forwardplans, interactions)
     else
-        _buildgalerkinplans(
-            tree,
-            builder.aggregatenode,
-            builder.translatingnodesiterator,
-            builder.aggregationmode,
-        )
+        _buildgalerkinplans(tree, forwardplans, interactions)
     end
 
     if builder.checkadmissibility

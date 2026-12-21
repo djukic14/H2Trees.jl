@@ -15,21 +15,20 @@ Its counterpart for a matrix-vector product is [`DisaggregatePlan`](disaggregate
 
 ## Building an AggregateTranslatePlan
 
-Conceptually, `AggregateTranslatePlan` is built from a tree and a translating-nodes iterator.
+Conceptually, `AggregateTranslatePlan` is built from a tree and its [`BlockInteractions`](@ref).
 There are two supported forms:
 
-- `AggregateTranslatePlan(tree, TranslatingNodesIterator)`
-- `AggregateTranslatePlan(trialtree, testtree, TranslatingNodesIterator)`
+- `AggregateTranslatePlan(tree, interactions::BlockInteractions)`
+- `AggregateTranslatePlan(trialtree, testtree, interactions::BlockInteractions)`
 
 Single-tree form:
 
-- `TranslatingNodesIterator(node)` provides receiving nodes in the same tree.
+- `interactions.wellseparated` provides the `(receivingnode, translatingnode)` pairs in the same tree.
 
 Two-tree form:
 
 - the plan is built on `trialtree`, so aggregation/source nodes in the plan are `trialtree` nodes,
-- receiving nodes are selected with respect to `testtree`
-- each value `receivingnodes[level][trialnode]` is a vector of translating nodes from `testtree`.
+- interaction pairs contain receiving nodes from `testtree` and translating nodes from `trialtree`.
 
 Nodes are visited if they translate directly, or if an ancestor translates.
 This keeps the upward traversal complete for all translating contributions.

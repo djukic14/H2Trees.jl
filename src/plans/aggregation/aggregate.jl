@@ -18,12 +18,16 @@ end
 
 """
     AggregatePlan(tree, aggregatenode)
+    AggregatePlan(tree, interactions::BlockInteractions)
 
 Build an `AggregatePlan` from `aggregatenode(node)`.
 
 A node is stored when `aggregatenode(node)` is `true`. Non-stored nodes are
 still visited when they lie below a stored ancestor, so all required upward paths
 are included.
+
+When passed prepared interactions, stored nodes are selected from their
+well-separated pairs (translating nodes for aggregation, receiving nodes for disaggregation).
 
 Block trees are not supported by this constructor; specify the aggregation tree
 explicitly in a non-block-tree context.

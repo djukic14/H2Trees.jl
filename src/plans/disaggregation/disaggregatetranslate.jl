@@ -35,46 +35,37 @@ function plantranslationtrait(::DisaggregateTranslatePlan)
 end
 
 """
-    DisaggregateTranslatePlan(tree, TranslatingNodesIterator)
-    DisaggregateTranslatePlan(testtree, trialtree, TranslatingNodesIterator)
+    DisaggregateTranslatePlan(tree, interactions::BlockInteractions)
+    DisaggregateTranslatePlan(receivingtree, translatingtree, interactions::BlockInteractions)
 
-Build a `DisaggregateTranslatePlan` from a translating-node iterator.
-
-For a single tree, `TranslatingNodesIterator(node)` yields source nodes in
-`tree` that translate to `node`.
-
-For two trees, the plan is built on the first tree, while source nodes are
-selected from the second. Block trees must be unwrapped explicitly with this
-two-tree form.
+Build a `DisaggregateTranslatePlan` from prepared near/well-separated interactions.
+The first tree owns the plan. Interaction pairs are ordered as
+`(receivingnode, translatingnode)`. For a single tree, both sides use `tree`.
+Block trees must be unwrapped explicitly with the two-tree form.
 """
-function DisaggregateTranslatePlan(tree, TranslatingNodesIterator)
-    return DisaggregateTranslatePlan(tree, TranslatingNodesIterator, treetrait(tree))
+function DisaggregateTranslatePlan(tree, interactions::BlockInteractions)
+    return DisaggregateTranslatePlan(tree, interactions, treetrait(tree))
 end
 
-function DisaggregateTranslatePlan(testtree, trialtree, TranslatingNodesIterator)
-    return _builddisaggregatetranslateplan(testtree, trialtree, TranslatingNodesIterator)
-end
-
-function DisaggregateTranslatePlan(tree, TranslatingNodesIterator, ::isBlockTree)
-    return throw(
-        ArgumentError(
-            "BlockTrees are not supported for DisaggregateTranslatePlan. Please specify which tree is used
-            for the disaggregation.",
-        ),
+function DisaggregateTranslatePlan(
+    receivingtree, translatingtree, interactions::BlockInteractions
+)
+    dicts, _, receivingflags = _blocktranslationdata(
+        receivingtree, translatingtree, interactions, receivingtree
+    )
+    return _buildtranslateplan(
+        DisaggregateTranslateBuild(), receivingtree, dicts, receivingflags
     )
 end
 
-function DisaggregateTranslatePlan(tree, TranslatingNodesIterator, ::AbstractTreeTrait)
-    return _builddisaggregatetranslateplan(
-        tree, _TranslatingFunctor(tree, TranslatingNodesIterator)
-    )
+function DisaggregateTranslatePlan(tree, interactions::BlockInteractions, ::isBlockTree)
+    return throw(ArgumentError("Specify the owning tree and the opposite tree explicitly."))
 end
 
-function _builddisaggregatetranslateplan(testtree, trialtree, TranslatingNodesIterator)
-    return _builddisaggregatetranslateplan(
-        testtree,
-        _TranslatingBlockTreeFunctor(testtree, trialtree, TranslatingNodesIterator),
-    )
+function DisaggregateTranslatePlan(
+    tree, interactions::BlockInteractions, ::AbstractTreeTrait
+)
+    return DisaggregateTranslatePlan(tree, tree, interactions)
 end
 
 function mintranslationlevel(plan::DisaggregateTranslatePlan)
@@ -103,10 +94,6 @@ function refreshreceivingnodes!(plan::DisaggregateTranslatePlan)
         )
     end
     return plan
-end
-
-function _builddisaggregatetranslateplan(tree, TranslatingNodesIterator)
-    return _buildtranslateplan(DisaggregateTranslateBuild(), tree, TranslatingNodesIterator)
 end
 
 function translatingnodes(plan::DisaggregateTranslatePlan, receivingnode::Int, level::Int)

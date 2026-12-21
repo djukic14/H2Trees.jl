@@ -32,26 +32,24 @@ using H2Trees
                     trial=TwoNTreeBuilder(; minhalfsize=λ / 10, minvalues=0),
                 ),
             )
-            TFIterator = H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())
-            aggregatenode = H2Trees.istranslatingnode(; TranslatingNodesIterator=TFIterator)
-
             testtree = H2Trees.testtree(tree)
             trialtree = H2Trees.trialtree(tree)
 
             @test_throws ArgumentError H2Trees.DisaggregateTranslatePlan(
-                tree, H2Trees.TranslatingNodesIterator
+                tree, H2Trees.blockinteractions(tree)
             )
 
             @test_throws ArgumentError H2Trees.AggregateTranslatePlan(
-                tree, H2Trees.TranslatingNodesIterator
+                tree, H2Trees.blockinteractions(tree)
             )
 
             trialaggregateplan = H2Trees.AggregatePlan(
-                trialtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, testtree, trialtree),
+                trialtree, H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree))
             )
             testdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-                testtree, trialtree, H2Trees.TranslatingNodesIterator
+                testtree,
+                trialtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree)),
             )
             # Root-level translating nodes are NOT always absent -- that was an artifact of the
             # legacy centre-distance predicate, whose `sqrt(12)*halfsize` acceptance sphere is far
@@ -77,12 +75,13 @@ using H2Trees
             )
 
             testaggregatetranslateplan = H2Trees.AggregateTranslatePlan(
-                testtree, H2Trees.PetrovDisaggregationFunctor(TFIterator, tree, trialtree)
+                testtree,
+                trialtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree)),
             )
 
             trialdisaggregateplan = H2Trees.DisaggregatePlan(
-                trialtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, testtree, trialtree),
+                trialtree, H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree))
             )
 
             @test H2Trees.translatingplan(
@@ -152,22 +151,24 @@ using H2Trees
             end
 
             trialaggregatetranslateplan = H2Trees.AggregateTranslatePlan(
-                trialtree, H2Trees.PetrovDisaggregationFunctor(TFIterator, tree, testtree)
+                trialtree,
+                testtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree)),
             )
             testdisaggregateplan = H2Trees.DisaggregatePlan(
-                testtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, trialtree, testtree),
+                testtree, H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree))
             )
             atestaggregateplan, atrialdisaggregatetranslateplan = H2Trees.adjointplans(
                 trialaggregatetranslateplan, testdisaggregateplan
             )
 
             testaggregateplan = H2Trees.AggregatePlan(
-                testtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, trialtree, testtree),
+                testtree, H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree))
             )
             trialdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-                trialtree, testtree, H2Trees.TranslatingNodesIterator
+                trialtree,
+                testtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree)),
             )
 
             @test H2Trees.aggregationlevels(atestaggregateplan) ==
