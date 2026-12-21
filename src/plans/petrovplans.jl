@@ -19,26 +19,7 @@ function (p::PetrovAggregationFunctor)(node::Int)
 end
 
 """
-    PetrovDisaggregationFunctor(translatingnodesiterator, blocktree, notnodetree)
-
-Adapt a block-tree translating-node iterator to the one-tree disaggregation
-plan API.
-
-The concrete disaggregation tree is supplied at call time; `notnodetree` is the
-opposite side used to find translating nodes.
-"""
-struct PetrovDisaggregationFunctor{F,T,TNN}
-    translatingnodesiterator::F
-    blocktree::T
-    notnodetree::TNN
-end
-
-function (p::PetrovDisaggregationFunctor)(nodetree, node::Int)
-    return p.translatingnodesiterator(p.blocktree)(p.notnodetree, nodetree, node)
-end
-
-"""
-    _buildpetrovplans(tree, aggregatenode, translatingnodesiterator, aggregationmode)
+    _buildpetrovplans(tree, forwardplans, interactions)
 
 Construct the four Petrov-Galerkin plans for a block tree `tree`:
 `testaggregationplan`, `trialaggregationplan`, `testdisaggregationplan`, and
@@ -54,19 +35,10 @@ Use `NamedTuple(plans)` when raw named-tuple interoperability is required.
 
 Internal: reached only through [`buildplans`](@ref).
 """
-function _buildpetrovplans(tree, aggregatenode, translatingnodesiterator, aggregationmode)
+function _buildpetrovplans(tree, forwardplans::Tuple, interactions::BlockInteractions)
     trialtree_ = trialtree(tree)
     testtree_ = testtree(tree)
-
-    trialaggregationplan, testdisaggregationplan = _petrovplans(
-        tree,
-        testtree_,
-        trialtree_,
-        aggregatenode,
-        translatingnodesiterator,
-        aggregationmode,
-    )
-
+    trialaggregationplan, testdisaggregationplan = forwardplans
     testaggregationplan, trialdisaggregationplan = adjointplans(
         trialaggregationplan, testdisaggregationplan
     )
@@ -97,58 +69,6 @@ function _buildpetrovplans(tree, aggregatenode, translatingnodesiterator, aggreg
         mintranslationlevel=mintranslationlevel,
         tree=tree,
         family=PetrovPlanFamily(),
+        blockinteractions=interactions,
     )
-end
-
-"""
-    _petrovplans(blocktree, testtree, trialtree, aggregatenode,
-        translatingnodesiterator, ::AggregateMode)
-
-Build the forward Petrov plan pair for aggregate-then-translate mode.
-
-The trial tree is aggregated with an [`AggregatePlan`](@ref), and the test tree
-receives translations through a [`DisaggregateTranslatePlan`](@ref).
-"""
-function _petrovplans(
-    blocktree, testtree, trialtree, aggregatenode, translatingnodesiterator, ::AggregateMode
-)
-    trialaggregationplan = AggregatePlan(
-        trialtree, PetrovAggregationFunctor(aggregatenode, blocktree, testtree, trialtree)
-    )
-
-    testdisaggregationplan = DisaggregateTranslatePlan(
-        testtree,
-        PetrovDisaggregationFunctor(translatingnodesiterator, blocktree, trialtree),
-    )
-
-    return trialaggregationplan, testdisaggregationplan
-end
-
-"""
-    _petrovplans(blocktree, testtree, trialtree, aggregatenode,
-        translatingnodesiterator, ::AggregateTranslateMode)
-
-Build the forward Petrov plan pair for aggregate-translate mode.
-
-The trial tree aggregates and translates with an [`AggregateTranslatePlan`](@ref);
-the test tree is then handled by a non-translating [`DisaggregatePlan`](@ref).
-"""
-function _petrovplans(
-    blocktree,
-    testtree,
-    trialtree,
-    aggregatenode,
-    translatingnodesiterator,
-    ::AggregateTranslateMode,
-)
-    trialaggregationplan = AggregateTranslatePlan(
-        trialtree,
-        PetrovDisaggregationFunctor(translatingnodesiterator, blocktree, testtree),
-    )
-
-    testdisaggregationplan = DisaggregatePlan(
-        testtree, PetrovAggregationFunctor(aggregatenode, blocktree, trialtree, testtree)
-    )
-
-    return trialaggregationplan, testdisaggregationplan
 end

@@ -3,6 +3,7 @@ using BEAST, CompScienceMeshes
 using StaticArrays
 using LinearAlgebra
 using H2Trees
+using ParallelKMeans, Random
 
 @testset "Plan level validation" begin
     @test H2Trees._validatedaggregationlevels([4, 3, 2]) == 4:-1:2
@@ -34,12 +35,12 @@ end
             trial=TwoNTreeBuilder(; minhalfsize=0.0, minvalues=3),
         ),
     )
-    tfiterator = H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())
+    interactions = H2Trees.blockinteractions(block)
 
     # A BlockTree must be rejected by the single-tree constructor -- the caller must specify
     # which side via the two-tree form instead.
-    @test_throws ArgumentError H2Trees.AggregateTranslatePlan(block, tfiterator(block))
-    @test_throws ArgumentError H2Trees.DisaggregateTranslatePlan(block, tfiterator(block))
+    @test_throws ArgumentError H2Trees.AggregateTranslatePlan(block, interactions)
+    @test_throws ArgumentError H2Trees.DisaggregateTranslatePlan(block, interactions)
 
     # A tree small/coarse enough that everything is near (no possible translating pair) must
     # still refuse to build an `AggregateTranslatePlan` rather than silently returning an empty
@@ -50,18 +51,12 @@ end
     )
     @test_throws(
         ArgumentError("Empty AggregatePlan not supported."),
-        H2Trees.AggregateTranslatePlan(tinytree, tfiterator(tinytree))
+        H2Trees.AggregateTranslatePlan(tinytree, H2Trees.blockinteractions(tinytree))
     )
 end
 
-# This testset (and its Petrov counterpart below) deliberately calls the internal
-# `_buildgalerkinplans`/`_buildpetrovplans` rather than the public `buildplans`: the whole point
-# here is comparing THEIR output field-by-field against plans assembled by hand from the
-# low-level constructors (`AggregatePlan`, `AggregateTranslatePlan`, ...), plus custom
-# `aggregatenode` predicates (`aggregateallnodes()`/`aggregaterootonly()`) that exercise
-# constructor internals `buildplans`/`PlanBuilder` wouldn't otherwise reach in one call. This is
-# Bucket C in the review-followup plan's classification -- an internal-contract test, kept
-# private on purpose.
+# Compare plan sets with standalone constructors consuming the same prepared partition,
+# including custom aggregation-node selection.
 @testset "Galerkin Plan" begin
     λ = 1.0
     m = CompScienceMeshes.readmesh(
@@ -70,31 +65,40 @@ end
     X = raviartthomas(m)
     tree = buildtree(X; builder=TwoNTreeBuilder(; minhalfsize=λ / 10, minvalues=0))
 
-    TFIterator = H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())
-    aggregatenode = H2Trees.istranslatingnode(; TranslatingNodesIterator=TFIterator)
+    interactions = H2Trees.blockinteractions(tree; isnear=H2Trees.isnear())
+    aggregatenode = interactions
 
-    trialaggregateplan = H2Trees.AggregatePlan(tree, aggregatenode(tree))
-    testdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-        tree, TFIterator(tree)
-    )
-    testaggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, TFIterator(tree))
-    trialdisaggregateplan = H2Trees.DisaggregatePlan(tree, aggregatenode(tree))
+    trialaggregateplan = H2Trees.AggregatePlan(tree, aggregatenode)
+    testdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(tree, interactions)
+    testaggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, interactions)
+    trialdisaggregateplan = H2Trees.DisaggregatePlan(tree, aggregatenode)
 
-    aggregateallplans = H2Trees._buildgalerkinplans(
-        tree, H2Trees.aggregateallnodes(), TFIterator, H2Trees.AggregateMode()
+    aggregateallplans = H2Trees.buildplans(
+        tree;
+        builder=H2Trees.PlanBuilder(
+            aggregatenode=H2Trees.aggregateallnodes(),
+            aggregationmode=H2Trees.AggregateMode(),
+        ),
     )
     @test sum(aggregateallplans.trialaggregationplan.storenode) == length(tree.nodes)
 
-    aggregaterootplans = H2Trees._buildgalerkinplans(
-        tree, H2Trees.aggregaterootonly(), TFIterator, H2Trees.AggregateMode()
+    aggregaterootplans = H2Trees.buildplans(
+        tree;
+        builder=H2Trees.PlanBuilder(
+            aggregatenode=H2Trees.aggregaterootonly(),
+            aggregationmode=H2Trees.AggregateMode(),
+        ),
     )
     @test H2Trees.aggregaterootonly() isa H2Trees.AggregateRootOnlyFunctor
     @test H2Trees.AggregateRootFunctor === H2Trees.AggregateRootOnlyFunctor
     @test H2Trees.aggregaterootonly()(tree)(H2Trees.root(tree))
     @test sum(aggregaterootplans.trialaggregationplan.storenode) == 1
     @test aggregaterootplans.trialaggregationplan.storenode[H2Trees.root(tree)] == 1
-    plans = H2Trees._buildgalerkinplans(
-        tree, aggregatenode, TFIterator, H2Trees.AggregateMode()
+    plans = H2Trees.buildplans(
+        tree;
+        builder=H2Trees.PlanBuilder(
+            aggregatenode=nothing, aggregationmode=H2Trees.AggregateMode()
+        ),
     )
 
     @test plans isa H2Trees.PlanSet
@@ -199,14 +203,15 @@ end
             sort(H2Trees.disaggregationnodes(trialdisaggregateplan, level))
     end
 
-    trialaggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, TFIterator(tree))
-    testdisaggregateplan = H2Trees.DisaggregatePlan(tree, aggregatenode(tree))
-    testaggregateplan = H2Trees.AggregatePlan(tree, aggregatenode(tree))
-    trialdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-        tree, TFIterator(tree)
-    )
-    plans = H2Trees._buildgalerkinplans(
-        tree, aggregatenode, TFIterator, H2Trees.AggregateTranslateMode()
+    trialaggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, interactions)
+    testdisaggregateplan = H2Trees.DisaggregatePlan(tree, aggregatenode)
+    testaggregateplan = H2Trees.AggregatePlan(tree, aggregatenode)
+    trialdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(tree, interactions)
+    plans = H2Trees.buildplans(
+        tree;
+        builder=H2Trees.PlanBuilder(
+            aggregatenode=nothing, aggregationmode=H2Trees.AggregateTranslateMode()
+        ),
     )
 
     ptrialaggregatetranslateplan = plans.trialaggregationplan
@@ -294,43 +299,53 @@ end
                     trial=TwoNTreeBuilder(; minhalfsize=λ / 10, minvalues=0),
                 ),
             )
-            TFIterator = H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())
-            aggregatenode = H2Trees.istranslatingnode(; TranslatingNodesIterator=TFIterator)
-
             testtree = H2Trees.testtree(tree)
             trialtree = H2Trees.trialtree(tree)
 
             trialaggregateplan = H2Trees.AggregatePlan(
-                trialtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, testtree, trialtree),
+                trialtree, H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree))
             )
             testdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-                testtree, trialtree, H2Trees.TranslatingNodesIterator
+                testtree,
+                trialtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree)),
             )
             testaggregatetranslateplan = H2Trees.AggregateTranslatePlan(
-                testtree, H2Trees.PetrovDisaggregationFunctor(TFIterator, tree, trialtree)
+                testtree,
+                trialtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree)),
             )
             trialdisaggregateplan = H2Trees.DisaggregatePlan(
-                trialtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, testtree, trialtree),
+                trialtree, H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree))
             )
 
-            aggregateallplans = H2Trees._buildpetrovplans(
-                tree, H2Trees.aggregateallnodes(), TFIterator, H2Trees.AggregateMode()
+            aggregateallplans = H2Trees.buildplans(
+                tree;
+                builder=H2Trees.PlanBuilder(
+                    aggregatenode=H2Trees.aggregateallnodes(),
+                    aggregationmode=H2Trees.AggregateMode(),
+                ),
             )
             @test sum(aggregateallplans.trialaggregationplan.storenode) ==
                 length(trialtree.nodes)
 
-            aggregaterootplans = H2Trees._buildpetrovplans(
-                tree, H2Trees.aggregaterootonly(), TFIterator, H2Trees.AggregateMode()
+            aggregaterootplans = H2Trees.buildplans(
+                tree;
+                builder=H2Trees.PlanBuilder(
+                    aggregatenode=H2Trees.aggregaterootonly(),
+                    aggregationmode=H2Trees.AggregateMode(),
+                ),
             )
             @test H2Trees.aggregaterootonly()(tree)(
                 testtree, trialtree, H2Trees.root(trialtree)
             )
             @test sum(aggregaterootplans.trialaggregationplan.storenode) == 1
             aggregaterootplans.trialaggregationplan.storenode[H2Trees.root(trialtree)] == 1
-            plans = H2Trees._buildpetrovplans(
-                tree, aggregatenode, TFIterator, H2Trees.AggregateMode()
+            plans = H2Trees.buildplans(
+                tree;
+                builder=H2Trees.PlanBuilder(
+                    aggregatenode=nothing, aggregationmode=H2Trees.AggregateMode()
+                ),
             )
 
             @test plans isa H2Trees.PlanSet
@@ -435,22 +450,27 @@ end
             end
 
             trialaggregatetranslateplan = H2Trees.AggregateTranslatePlan(
-                trialtree, H2Trees.PetrovDisaggregationFunctor(TFIterator, tree, testtree)
+                trialtree,
+                testtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree)),
             )
             testdisaggregateplan = H2Trees.DisaggregatePlan(
-                testtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, trialtree, testtree),
+                testtree, H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree))
             )
             testaggregateplan = H2Trees.AggregatePlan(
-                testtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, trialtree, testtree),
+                testtree, H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree))
             )
             trialdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-                trialtree, testtree, H2Trees.TranslatingNodesIterator
+                trialtree,
+                testtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree)),
             )
 
-            plans = H2Trees._buildpetrovplans(
-                tree, aggregatenode, TFIterator, H2Trees.AggregateTranslateMode()
+            plans = H2Trees.buildplans(
+                tree;
+                builder=H2Trees.PlanBuilder(
+                    aggregatenode=nothing, aggregationmode=H2Trees.AggregateTranslateMode()
+                ),
             )
             ptrialaggregatetranslateplan = plans.trialaggregationplan
             ptestdisaggregateplan = plans.testdisaggregationplan
@@ -542,15 +562,151 @@ end
     # "translating a touching pair" defect `checkadmissibility` exists to catch. Building with
     # the wide predicate throughout would just produce different (still consistent) plans, so
     # the check is handed the wide predicate while the plans keep the default one.
-    widened = H2Trees.PlanBuilder(;
-        translatingnodesiterator=H2Trees.WellSeparatedIterator(; isnear=H2Trees.isnear()),
-        aggregatenode=H2Trees.istranslatingnode(;
-            TranslatingNodesIterator=H2Trees.WellSeparatedIterator(;
-                isnear=H2Trees.isnear()
+    calls = Ref(0)
+    changingnear =
+        tree -> begin
+            calls[] += 1
+            return H2Trees.isnear(; additionalbufferboxes=calls[] == 1 ? 0 : 4)(tree)
+        end
+    widened = H2Trees.PlanBuilder(; isnear=changingnear, checkadmissibility=true)
+    @test_throws ErrorException H2Trees.buildplans(tree; builder=widened)
+end
+
+@testset "PlanSet uses the stored interactions" begin
+    @test PlanBuilder().aggregatenode === nothing
+    points = [SVector(cos(i), sin(i), 0.01i) for i in 1:97]
+    for builder in (
+        TwoNTreeBuilder(; minvalues=5, root=7),
+        KMeansTreeBuilder(;
+            minvalues=5,
+            numberofclusters=4,
+            updateradii=H2Trees.unsafemaxradiusboundingsphere,
+            splitterkwargs=(; n_threads=1, rng=MersenneTwister(1234)),
+        ),
+    )
+        test = buildtree(points; builder)
+        trial = buildtree(points[1:61]; builder)
+        for input in (test, BlockTree(test, trial)),
+            mode in (AggregateMode(), AggregateTranslateMode())
+
+            bindings, evaluations = Ref(0), Ref(0)
+            criterion = context -> begin
+                bindings[] += 1
+                predicate = H2Trees.isnear()(context)
+                return (args...) -> begin
+                    evaluations[] += 1
+                    return predicate(args...)
+                end
+            end
+            interactions = blockinteractions(input; isnear=criterion)
+            expectedcalls = evaluations[]
+            bindings[] = 0
+            evaluations[] = 0
+            plans = @inferred buildplans(
+                input; builder=PlanBuilder(; isnear=criterion, aggregationmode=mode)
+            )
+            @test bindings[] == 1
+            @test evaluations[] == expectedcalls
+            @test blockinteractions(plans) === plans.blockinteractions
+            @test hasproperty(plans, :blockinteractions)
+            @test !haskey(NamedTuple(plans), :blockinteractions)
+            @test sort(collect(plans.blockinteractions)) == sort(collect(interactions))
+
+            # Both MVP directions use exactly the precomputed well-separated pairs.
+            for (aggregation, disaggregation, expectedpairs) in (
+                (
+                    plans.trialaggregationplan,
+                    plans.testdisaggregationplan,
+                    interactions.wellseparated,
+                ),
+                (
+                    plans.testaggregationplan,
+                    plans.trialdisaggregationplan,
+                    [(b, a) for (a, b) in interactions.wellseparated],
+                ),
+            )
+                plan = H2Trees.translatingplan(aggregation, disaggregation)
+                pairs = [
+                    (receiving, translating) for level in H2Trees.levels(plan) for
+                    receiving in H2Trees.receivingnodes(plan, level) for
+                    translating in H2Trees.translatingnodes(plan, receiving, level)
+                ]
+                @test sort(pairs) == sort(expectedpairs)
+            end
+            if mode isa AggregateMode
+                owner = H2Trees.tree(plans.trialaggregationplan)
+                flags = zeros(Bool, H2Trees.numberofnodes(owner))
+                for (_, translatingnode) in interactions.wellseparated
+                    flags[translatingnode - H2Trees.root(owner) + 1] = true
+                end
+                @test plans.trialdisaggregationplan.storenode == flags
+            end
+        end
+    end
+end
+
+@testset "Galerkin-symmetric interactions give the same plans" begin
+    points = [SVector(cos(i), sin(i), 0.01i) for i in 1:97]
+    for builder in (
+            TwoNTreeBuilder(; minvalues=5, root=7),
+            KMeansTreeBuilder(;
+                minvalues=5,
+                numberofclusters=4,
+                splitterkwargs=(; n_threads=1, rng=MersenneTwister(1234)),
             ),
         ),
-        isnear=H2Trees.isnear(; additionalbufferboxes=4),
-        checkadmissibility=true,
-    )
-    @test_throws ErrorException H2Trees.buildplans(tree; builder=widened)
+        mode in (AggregateMode(), AggregateTranslateMode()),
+        aggregatenode in (nothing, H2Trees.aggregateallnodes())
+
+        tree = buildtree(points; builder)
+        for input in (tree, BlockTree(tree, tree))
+            full = blockinteractions(input)
+            half = blockinteractions(input; galerkinsymmetric=true)
+            @test length(half.wellseparated) < length(full.wellseparated)
+            expected = H2Trees._blockplans(input, full, aggregatenode, mode)
+            actual = H2Trees._blockplans(input, half, aggregatenode, mode)
+            expected = (expected..., H2Trees.adjointplans(expected...)...)
+            actual = (actual..., H2Trees.adjointplans(actual...)...)
+            for (actualplan, expectedplan) in zip(actual, expected)
+                @test typeof(actualplan) === typeof(expectedplan)
+                @test actualplan.levels == expectedplan.levels
+                @test sort.(actualplan.nodes) == sort.(expectedplan.nodes)
+                flag = if actualplan isa AggregateTranslatePlan
+                    :istranslatingnode
+                elseif actualplan isa DisaggregateTranslatePlan
+                    :isdisaggregationnode
+                else
+                    :storenode
+                end
+                @test getproperty(actualplan, flag) == getproperty(expectedplan, flag)
+                if H2Trees.istranslatingplan(actualplan)
+                    pairs = [
+                        sort([
+                            (level, receiving, translating) for
+                            level in H2Trees.levels(plan) for
+                            receiving in H2Trees.receivingnodes(plan, level) for
+                            translating in H2Trees.translatingnodes(plan, receiving, level)
+                        ]) for plan in (actualplan, expectedplan)
+                    ]
+                    @test pairs[1] == pairs[2]
+                end
+            end
+        end
+        full = blockinteractions(tree)
+        half = blockinteractions(tree; galerkinsymmetric=true)
+        for constructor in (AggregatePlan, DisaggregatePlan)
+            actualplan, expectedplan = constructor(tree, half), constructor(tree, full)
+            @test actualplan.levels == expectedplan.levels
+            @test sort.(actualplan.nodes) == sort.(expectedplan.nodes)
+            @test actualplan.storenode == expectedplan.storenode
+        end
+    end
+
+    # A symmetric partition mirrors pairs within one tree, so two different trees are rejected.
+    test = buildtree(points; builder=TwoNTreeBuilder(; minvalues=5))
+    trial = buildtree(points[1:61]; builder=TwoNTreeBuilder(; minvalues=5))
+    interactions = blockinteractions(BlockTree(test, trial))
+    symmetric = BlockInteractions(interactions.near, interactions.wellseparated, true)
+    @test_throws ArgumentError DisaggregateTranslatePlan(test, trial, symmetric)
+    @test_throws ArgumentError AggregateTranslatePlan(trial, test, symmetric)
 end

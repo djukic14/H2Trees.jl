@@ -5,8 +5,8 @@ Internal strategy marker for the shared translating-plan builder.
 
 `_buildtranslateplan` owns the traversal used by both
 [`AggregateTranslatePlan`](@ref) and [`DisaggregateTranslatePlan`](@ref). Each
-build kind supplies only the plan-specific hooks: level storage order, dictionary
-recording, node-flag construction, empty-plan policy, and final materialization.
+build kind supplies the traversal order, node-mask convention, empty-plan policy,
+and final materialization for precomputed translation lists.
 """
 abstract type TranslatePlanBuildKind end
 
@@ -24,13 +24,6 @@ Build-kind marker for [`DisaggregateTranslatePlan`](@ref).
 """
 struct DisaggregateTranslateBuild <: TranslatePlanBuildKind end
 
-_translatebuildlevels(::TranslatePlanBuildKind, tree) = collect(H2Trees.levels(tree))
-
-function _translatelevelid(::AggregateTranslateBuild, tree, level)
-    return numberoflevels(tree) - level + minimumlevel(tree)
-end
-_translatelevelid(::DisaggregateTranslateBuild, tree, level) = leveltolevelid(tree, level)
-
 function _validatetranslatelevels(::AggregateTranslateBuild, levels)
     return _validatedaggregationlevels(levels)
 end
@@ -38,52 +31,30 @@ function _validatetranslatelevels(::DisaggregateTranslateBuild, levels)
     return _validateddisaggregationlevels(levels)
 end
 
-"""
-    _recordtranslatenode!(kind, leveldict, nodeflags, node, nodeindex, tfnodes)
-
-Record one visited translating-plan node into the per-level dictionary and node
-flags for `kind`.
-"""
-function _recordtranslatenode!(
-    ::AggregateTranslateBuild, leveldict, nodeflags, node, nodeindex, tfnodes
-)
-    for tfnode in tfnodes
-        if !haskey(leveldict, tfnode)
-            leveldict[tfnode] = [node]
-        else
-            push!(leveldict[tfnode], node)
-        end
-    end
-    return nothing
-end
-
-function _recordtranslatenode!(
-    ::DisaggregateTranslateBuild, leveldict, nodeflags, node, nodeindex, tfnodes
-)
-    isempty(tfnodes) || (leveldict[nodeindex] = tfnodes)
-    nodeflags[nodeindex] = true
-    return nothing
-end
-
-_initialnodeflags(::AggregateTranslateBuild, tree) = nothing
-_initialnodeflags(::DisaggregateTranslateBuild, tree) = zeros(Bool, numberofnodes(tree))
-
-"""
-    _finalnodeflags(kind, nodeflags, dicts, tree)
-
-Return the node-flag vector stored by the materialized translating plan.
-"""
-function _finalnodeflags(::AggregateTranslateBuild, nodeflags, dicts, tree)
-    return _computeistranslatingnodes(dicts, tree)
-end
-_finalnodeflags(::DisaggregateTranslateBuild, nodeflags, dicts, tree) = nodeflags
-
 function _checkemptytranslateplan(::AggregateTranslateBuild, nodes, levels)
     (isempty(nodes) || isempty(levels)) &&
         throw(ArgumentError("Empty AggregatePlan not supported."))
     return nothing
 end
 _checkemptytranslateplan(::DisaggregateTranslateBuild, nodes, levels) = nothing
+
+# `_blockvisitnodes` lists parents before children; aggregation visits children first.
+function _ordertranslatevisits!(::AggregateTranslateBuild, nodes, levels, dicts)
+    reverse!(nodes)
+    reverse!(levels)
+    reverse!(dicts)
+    return nothing
+end
+_ordertranslatevisits!(::DisaggregateTranslateBuild, nodes, levels, dicts) = nothing
+
+"""
+    _finalnodeflags(kind, flags, visited)
+
+Return the node-flag vector stored by the materialized translating plan: the translating
+nodes for aggregation, and all visited nodes for disaggregation.
+"""
+_finalnodeflags(::AggregateTranslateBuild, flags, visited) = flags
+_finalnodeflags(::DisaggregateTranslateBuild, flags, visited) = visited
 
 function _materializetranslateplan(
     ::AggregateTranslateBuild, dicts, nodes, levels, flags, rootoffset, tree
@@ -97,96 +68,88 @@ function _materializetranslateplan(
 end
 
 """
-    _buildtranslateplan(kind::TranslatePlanBuildKind, tree, TranslatingNodesIterator)
+    _buildtranslateplan(kind::TranslatePlanBuildKind, tree, dicts, flags)
 
 Shared construction algorithm for `AggregateTranslatePlan` (`kind = AggregateTranslateBuild()`)
-and `DisaggregateTranslatePlan` (`kind = DisaggregateTranslateBuild()`). Visits every tree level,
-marks a node for visiting if it (or an ancestor) has a nonempty `TranslatingNodesIterator`, and
-records the per-level translating/receiving pairs into a compacted, validated set of levels.
+and `DisaggregateTranslatePlan` (`kind = DisaggregateTranslateBuild()`). Visits every node
+marked in `flags` and its descendants, and stores the per-level translating/receiving pairs
+of `dicts` into a compacted, validated set of levels.
 
 The builder preserves each concrete plan's storage convention: aggregation
 levels are stored from fine to coarse, while disaggregation levels are stored
 from coarse to fine.
 """
 function _buildtranslateplan(
-    kind::TranslatePlanBuildKind, tree, TranslatingNodesIterator, translatinglists=nothing
+    kind::TranslatePlanBuildKind,
+    tree,
+    dicts::Vector{Dict{Int,Vector{Int}}},
+    flags::Vector{Bool},
 )
-    levels = _translatebuildlevels(kind, tree)
-    rootoffset = H2Trees.root(tree) - 1
-
-    # Precomputed interaction lists when the iterator exposes a near predicate, otherwise
-    # `nothing` and every lookup below falls back to the original full-level scan. See
-    # `interactionlists.jl` for why the shrunken candidate set yields identical lists.
-    # A caller building both plans of a pair passes the lists in so they are built once.
-    if isnothing(translatinglists)
-        translatinglists = _translatinglists(tree, TranslatingNodesIterator)
-    end
-
-    rawlevels = zeros(Int, numberoflevels(tree))
-    visitnodes = Vector{Vector{Int}}(undef, numberoflevels(tree))
-    dicts = Vector{Dict{Int,Vector{Int}}}(undef, numberoflevels(tree))
-    nodeflags = _initialnodeflags(kind, tree)
-
-    lk = Threads.SpinLock()
-    for level in levels
-        levelnodes = Int[]
-        leveldict = Dict{Int,Vector{Int}}()
-
-        @threads for node in LevelIterator(tree, level)
-            nodeindex = node - rootoffset
-            nodehastobevisited = false
-
-            tfnodes = if isnothing(translatinglists)
-                collect(Int, TranslatingNodesIterator(node))
-            else
-                translatinglists[nodeindex]
-            end
-            !isempty(tfnodes) && (nodehastobevisited = true)
-
-            if !nodehastobevisited
-                for parent in ParentUpwardsIterator(tree, node)
-                    if isnothing(translatinglists)
-                        for _ in TranslatingNodesIterator(parent)
-                            nodehastobevisited = true
-                            break
-                        end
-                    elseif !isempty(translatinglists[parent - rootoffset])
-                        nodehastobevisited = true
-                    end
-                end
-            end
-
-            if nodehastobevisited
-                lock(lk) do
-                    push!(levelnodes, node)
-                    return _recordtranslatenode!(
-                        kind, leveldict, nodeflags, node, nodeindex, tfnodes
-                    )
-                end
-            end
-        end
-
-        levelid = _translatelevelid(kind, tree, level)
-        (isempty(levelnodes) && isempty(leveldict)) && continue
-        rawlevels[levelid] = level
-        visitnodes[levelid] = levelnodes
-        dicts[levelid] = leveldict
-    end
-
-    indicestodelete = Int[]
-    for i in eachindex(visitnodes)
-        isassigned(visitnodes, i) || push!(indicestodelete, i)
-    end
-    deleteat!(rawlevels, indicestodelete)
-    deleteat!(visitnodes, indicestodelete)
-    deleteat!(dicts, indicestodelete)
-
-    rawlevels = _validatetranslatelevels(kind, rawlevels)
-    _checkemptytranslateplan(kind, visitnodes, rawlevels)
-
-    nodeflags = _finalnodeflags(kind, nodeflags, dicts, tree)
-
+    nodes, levels, visited = _blockvisitnodes(tree, flags)
+    selected = [dicts[leveltolevelid(tree, treelevel)] for treelevel in levels]
+    _ordertranslatevisits!(kind, nodes, levels, selected)
+    levels = _validatetranslatelevels(kind, levels)
+    _checkemptytranslateplan(kind, nodes, levels)
     return _materializetranslateplan(
-        kind, dicts, visitnodes, rawlevels, nodeflags, rootoffset, tree
+        kind,
+        selected,
+        nodes,
+        levels,
+        _finalnodeflags(kind, flags, visited),
+        root(tree) - 1,
+        tree,
     )
+end
+
+"""
+    _blocktranslationdata(testtree, trialtree, interactions, leveltree)
+
+Collect the translating nodes of each receiving node from the well-separated pairs
+of `interactions`. Receiving nodes belong to `testtree`, translating nodes to `trialtree`.
+
+Returns the per-level dictionaries `receivingnode => translatingnodes`, indexed by the
+levels of `leveltree`, and the flags of the translating and receiving nodes.
+"""
+function _blocktranslationdata(testtree, trialtree, interactions, leveltree)
+    if interactions.galerkinsymmetric && testtree !== trialtree
+        throw(
+            ArgumentError(
+                "Galerkin-symmetric interactions require the same tree on both sides"
+            ),
+        )
+    end
+    testrootoffset, trialrootoffset = root(testtree) - 1, root(trialtree) - 1
+    counts = zeros(Int, numberofnodes(testtree))
+    translatingflags = zeros(Bool, numberofnodes(trialtree))
+    receivingflags = zeros(Bool, length(counts))
+    _foreachpair(
+        interactions.wellseparated, interactions.galerkinsymmetric
+    ) do receivingnode, translatingnode
+        counts[receivingnode - testrootoffset] += 1
+        translatingflags[translatingnode - trialrootoffset] = true
+        return nothing
+    end
+    lists = Vector{Vector{Int}}(undef, length(counts))
+    dicts = [Dict{Int,Vector{Int}}() for _ in 1:numberoflevels(leveltree)]
+    for node in treeindex(testtree).depthfirstnodes
+        slot = node - testrootoffset
+        iszero(counts[slot]) && continue
+        lists[slot] = Vector{Int}(undef, counts[slot])
+        levelid = leveltolevelid(leveltree, level(testtree, node))
+        dicts[levelid][node] = lists[slot]
+        receivingflags[slot] = true
+        counts[slot] = 0
+    end
+    _foreachpair(
+        interactions.wellseparated, interactions.galerkinsymmetric
+    ) do receivingnode, translatingnode
+        slot = receivingnode - testrootoffset
+        counts[slot] += 1
+        lists[slot][counts[slot]] = translatingnode
+        return nothing
+    end
+    for leveldict in dicts, nodes in Base.values(leveldict)
+        sort!(nodes)
+    end
+    return dicts, translatingflags, receivingflags
 end

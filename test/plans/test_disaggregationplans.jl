@@ -12,9 +12,12 @@ using H2Trees
     X = raviartthomas(m)
     tree = buildtree(X; builder=TwoNTreeBuilder(; minhalfsize=λ / 10, minvalues=0))
 
-    disaggregationplan = H2Trees.DisaggregateTranslatePlan(
-        tree, H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())(tree)
-    )
+    interactions = H2Trees.blockinteractions(tree; isnear=H2Trees.isnear())
+    disaggregationplan = H2Trees.DisaggregateTranslatePlan(tree, interactions)
+    expectedtranslatingnodes = Dict{Int,Vector{Int}}()
+    for (receivingnode, translatingnode) in interactions.wellseparated
+        push!(get!(expectedtranslatingnodes, receivingnode, Int[]), translatingnode)
+    end
     # `plan[node, level]` yields the nodes translating into `node` at `level`, or an empty vector
     # when `node` receives nothing there.
     #
@@ -43,12 +46,12 @@ using H2Trees
     for node in H2Trees.DepthFirstIterator(tree, 1)
         nodehastobevisited = false
 
-        if H2Trees.istranslatingnode(tree, node)
+        if haskey(expectedtranslatingnodes, node)
             nodehastobevisited = true
         end
 
         for parent in H2Trees.ParentUpwardsIterator(tree, node)
-            if H2Trees.istranslatingnode(tree, parent)
+            if haskey(expectedtranslatingnodes, parent)
                 nodehastobevisited = true
                 break
             end
@@ -69,7 +72,7 @@ using H2Trees
     for level in H2Trees.disaggregationlevels(disaggregationplan)
         for receivingnode in H2Trees.receivingnodes(disaggregationplan, level)
             @test H2Trees.translatingnodes(disaggregationplan, receivingnode, level) ==
-                collect(H2Trees.TranslatingNodesIterator(tree, receivingnode))
+                sort(expectedtranslatingnodes[receivingnode])
         end
     end
 
@@ -102,25 +105,39 @@ using H2Trees
             trialtree = H2Trees.trialtree(tree)
 
             @test_throws ArgumentError H2Trees.DisaggregateTranslatePlan(
-                tree, H2Trees.TranslatingNodesIterator
+                tree, H2Trees.blockinteractions(tree)
             )
 
+            trialinteractions = H2Trees.blockinteractions(
+                H2Trees.BlockTree(trialtree, testtree)
+            )
+            testinteractions = H2Trees.blockinteractions(
+                H2Trees.BlockTree(testtree, trialtree)
+            )
             trialdisaggregationplan = H2Trees.DisaggregateTranslatePlan(
-                trialtree, testtree, H2Trees.TranslatingNodesIterator
+                trialtree, testtree, trialinteractions
             )
             testdisaggregationplan = H2Trees.DisaggregateTranslatePlan(
-                testtree, trialtree, H2Trees.TranslatingNodesIterator
+                testtree, trialtree, testinteractions
             )
+            expectedtrialnodes = Dict{Int,Vector{Int}}()
+            for (receivingnode, translatingnode) in trialinteractions.wellseparated
+                push!(get!(expectedtrialnodes, receivingnode, Int[]), translatingnode)
+            end
+            expectedtestnodes = Dict{Int,Vector{Int}}()
+            for (receivingnode, translatingnode) in testinteractions.wellseparated
+                push!(get!(expectedtestnodes, receivingnode, Int[]), translatingnode)
+            end
 
             for trialnode in H2Trees.DepthFirstIterator(trialtree, 1)
                 nodehastobevisited = false
 
-                if H2Trees.istranslatingnode(testtree, trialtree, trialnode)
+                if haskey(expectedtrialnodes, trialnode)
                     nodehastobevisited = true
                 end
 
                 for parent in H2Trees.ParentUpwardsIterator(trialtree, trialnode)
-                    if H2Trees.istranslatingnode(testtree, trialtree, parent)
+                    if haskey(expectedtrialnodes, parent)
                         nodehastobevisited = true
                         break
                     end
@@ -144,9 +161,8 @@ using H2Trees
 
             for level in H2Trees.disaggregationlevels(trialdisaggregationplan)
                 for receivingnode in H2Trees.receivingnodes(trialdisaggregationplan, level)
-                    @test trialdisaggregationplan[receivingnode, level] == collect(
-                        H2Trees.TranslatingNodesIterator(testtree, trialtree, receivingnode)
-                    )
+                    @test trialdisaggregationplan[receivingnode, level] ==
+                        sort(expectedtrialnodes[receivingnode])
 
                     @test trialdisaggregationplan[receivingnode, level] ==
                         H2Trees.translatingnodes(
@@ -161,12 +177,12 @@ using H2Trees
                 for testnode in H2Trees.disaggregationnodes(testdisaggregationplan, level)
                     nodehastobevisited = false
 
-                    if H2Trees.istranslatingnode(trialtree, testtree, testnode)
+                    if haskey(expectedtestnodes, testnode)
                         nodehastobevisited = true
                     end
 
                     for parent in H2Trees.ParentUpwardsIterator(testtree, testnode)
-                        if H2Trees.istranslatingnode(trialtree, testtree, parent)
+                        if haskey(expectedtestnodes, parent)
                             nodehastobevisited = true
                             break
                         end
@@ -190,11 +206,8 @@ using H2Trees
                 for level in H2Trees.disaggregationlevels(testdisaggregationplan)
                     for receivingnode in
                         H2Trees.receivingnodes(testdisaggregationplan, level)
-                        @test testdisaggregationplan[receivingnode, level] == collect(
-                            H2Trees.TranslatingNodesIterator(
-                                trialtree, testtree, receivingnode
-                            ),
-                        )
+                        @test testdisaggregationplan[receivingnode, level] ==
+                            sort(expectedtestnodes[receivingnode])
 
                         @test testdisaggregationplan[receivingnode, level] ==
                             H2Trees.translatingnodes(
@@ -222,9 +235,9 @@ end
         ),
     )
 
-    TFIterator = H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())(tree)
-    aggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, TFIterator)
-    disaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(tree, TFIterator)
+    interactions = H2Trees.blockinteractions(tree; isnear=H2Trees.isnear())
+    aggregatetranslateplan = H2Trees.AggregateTranslatePlan(tree, interactions)
+    disaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(tree, interactions)
     compatibleplan = H2Trees.DisaggregateTranslatePlan(
         H2Trees.translatingnodes(disaggregatetranslateplan),
         H2Trees.nodes(disaggregatetranslateplan),
@@ -247,14 +260,10 @@ end
     H2Trees.refreshreceivingnodes!(compatibleplan)
     @test refreshnode ∉ H2Trees.receivingnodes(compatibleplan, refreshlevel)
 
-    istranslatingfunctor = H2Trees.istranslatingnode(;
-        TranslatingNodesIterator=H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())
-    )(
-        tree
-    )
+    interactions = H2Trees.blockinteractions(tree; isnear=H2Trees.isnear())
 
-    aggregateplan = H2Trees.AggregatePlan(tree, istranslatingfunctor)
-    disaggregateplan = H2Trees.DisaggregatePlan(tree, istranslatingfunctor)
+    aggregateplan = H2Trees.AggregatePlan(tree, interactions)
+    disaggregateplan = H2Trees.DisaggregatePlan(tree, interactions)
 
     @test H2Trees.disaggregationlevels(disaggregateplan) ==
         H2Trees.disaggregationlevels(disaggregatetranslateplan)
@@ -311,49 +320,50 @@ end
                     ),
                 ),
             )
-            TFIterator = H2Trees.TranslatingNodesIterator(; isnear=H2Trees.isnear())
-            aggregatenode = H2Trees.istranslatingnode(; TranslatingNodesIterator=TFIterator)
-
             testtree = H2Trees.testtree(tree)
             trialtree = H2Trees.trialtree(tree)
 
             @test_throws ArgumentError H2Trees.AggregateTranslatePlan(
-                tree, H2Trees.TranslatingNodesIterator
+                tree, H2Trees.blockinteractions(tree)
             )
 
             trialaggregatetranslateplan = H2Trees.AggregateTranslatePlan(
-                trialtree, H2Trees.PetrovDisaggregationFunctor(TFIterator, tree, testtree)
+                trialtree,
+                testtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree)),
             )
 
             testaggregatetranslateplan = H2Trees.AggregateTranslatePlan(
-                testtree, H2Trees.PetrovDisaggregationFunctor(TFIterator, tree, trialtree)
+                testtree,
+                trialtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree)),
             )
 
             trialaggregateplan = H2Trees.AggregatePlan(
-                trialtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, testtree, trialtree),
+                trialtree, H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree))
             )
 
             testaggregateplan = H2Trees.AggregatePlan(
-                testtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, trialtree, testtree),
+                testtree, H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree))
             )
 
             trialdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-                trialtree, testtree, H2Trees.TranslatingNodesIterator
+                trialtree,
+                testtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree)),
             )
             testdisaggregatetranslateplan = H2Trees.DisaggregateTranslatePlan(
-                testtree, trialtree, H2Trees.TranslatingNodesIterator
+                testtree,
+                trialtree,
+                H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree)),
             )
 
             trialdisaggregateplan = H2Trees.DisaggregatePlan(
-                trialtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, testtree, trialtree),
+                trialtree, H2Trees.blockinteractions(H2Trees.BlockTree(trialtree, testtree))
             )
 
             testdisaggregateplan = H2Trees.DisaggregatePlan(
-                testtree,
-                H2Trees.PetrovAggregationFunctor(aggregatenode, tree, trialtree, testtree),
+                testtree, H2Trees.blockinteractions(H2Trees.BlockTree(testtree, trialtree))
             )
 
             @test_throws ArgumentError H2Trees.DisaggregatePlan(

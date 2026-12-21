@@ -86,9 +86,7 @@ using H2Trees
         # `quote` block; unqualified names there resolve through macro hygiene, which silently
         # fails to attach several of these as methods of the intended generic (confirmed by
         # `methods(H2Trees.root)` missing a SimpleHybridTree method after de-qualifying), so its
-        # `H2Trees.foo(...)` qualifications must stay. `iswellseparated` is qualified in
-        # `WellSeparatedIterator.jl` because the unqualified name there resolves to that
-        # function's own `iswellseparated` keyword argument, not the global predicate.
+        # `H2Trees.foo(...)` qualifications must stay.
         selfqualifiedignore = (
             :treetrait,
             :nodesatlevel,
@@ -110,7 +108,6 @@ using H2Trees
             :numberofnodes,
             :parentcenterminuschildcenter,
             :oppositesector,
-            :iswellseparated,
         )
         @test ExplicitImports.check_no_self_qualified_accesses(
             H2Trees; ignore=selfqualifiedignore

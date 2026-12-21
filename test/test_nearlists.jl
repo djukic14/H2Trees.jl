@@ -73,15 +73,6 @@ end
 
     # An unrecognised predicate falls back even on a supported shape.
     @test H2Trees.nearlistcache(boxtree, OpaqueNear(H2Trees.isnear()(boxtree))) === nothing
-
-    # ... and the plan builder applies the same gate, which is what keeps a ball tree's
-    # translations from being silently dropped (see `supportsnearlists`).
-    for tree in (balltree, blocktree)
-        iterator = H2Trees._TranslatingFunctor(
-            tree, H2Trees.WellSeparatedIterator(; isnear=H2Trees.isnear())(tree)
-        )
-        @test H2Trees._translatinglists(tree, iterator) === nothing
-    end
 end
 
 # `isnearradius` used to compare against `2max(r1, r2)`, whose effective margin `|r1 - r2|` is

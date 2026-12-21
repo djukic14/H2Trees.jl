@@ -292,25 +292,6 @@ function (f::StoreNoNodeFunctor)(node::Int)
     return false
 end
 
-struct _TranslatingFunctor{T,TF}
-    tree::T
-    translatingnodesiterator::TF
-end
-
-function (d::_TranslatingFunctor)(node::Int)
-    return d.translatingnodesiterator(d.tree, node)
-end
-
-struct _TranslatingBlockTreeFunctor{TE,TR,TF}
-    testtree::TE
-    trialtree::TR
-    translatingnodesiterator::TF
-end
-
-function (d::_TranslatingBlockTreeFunctor)(testnode::Int)
-    return d.translatingnodesiterator(d.trialtree, d.testtree, testnode)
-end
-
 function translatingplan(aggregationplan, disaggregationplan)
     return translatingplan(
         aggregationplan,

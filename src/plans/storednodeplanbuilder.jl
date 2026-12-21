@@ -31,6 +31,22 @@ function _checkemptystorednodeplan(::AggregateStoredNodeBuild, nodes, levels)
 end
 _checkemptystorednodeplan(::DisaggregateStoredNodeBuild, nodes, levels) = nothing
 
+# `_blockvisitnodes` lists parents before children; aggregation visits children first.
+function _orderstorednodevisits!(::AggregateStoredNodeBuild, nodes, levels)
+    reverse!(nodes)
+    reverse!(levels)
+    return nothing
+end
+_orderstorednodevisits!(::DisaggregateStoredNodeBuild, nodes, levels) = nothing
+
+# Aggregation stores moments at translating nodes, disaggregation at receiving nodes.
+function _storednodeofpair(::AggregateStoredNodeBuild, receivingnode, translatingnode)
+    return translatingnode
+end
+function _storednodeofpair(::DisaggregateStoredNodeBuild, receivingnode, translatingnode)
+    return receivingnode
+end
+
 function _materializestorednodeplan(
     ::AggregateStoredNodeBuild, nodes, levels, storenodes, rootoffset, tree
 )
@@ -42,26 +58,10 @@ function _materializestorednodeplan(
     return DisaggregatePlan(nodes, levels, storenodes, rootoffset, tree)
 end
 
-function _buildstorednodeplan(
-    kind::StoredNodePlanBuildKind, tree, storenode, translatingflags=nothing
-)
+function _buildstorednodeplan(kind::StoredNodePlanBuildKind, tree, storenode)
     storenodesarray = zeros(Bool, numberofnodes(tree))
     root = H2Trees.root(tree)
     rootoffset = root - 1
-
-    # `storenode` is `istranslatingnode` for the aggregating plans, which scans a whole level per
-    # node. Precompute the answer in O(N) when possible; `nothing` keeps the original predicate.
-    # A caller that already built the interaction lists passes the derived flags in instead.
-    # See `interactionlists.jl`.
-    if isnothing(translatingflags)
-        translatingflags = _translatingflags(tree, storenode)
-    end
-    _storenode(node::Int) =
-        if isnothing(translatingflags)
-            storenode(node)
-        else
-            iszero(node) ? false : translatingflags[node - rootoffset]
-        end
 
     rawlevels = zeros(Int, numberoflevels(tree))
     visitnodes = Vector{Vector{Int}}(undef, numberoflevels(tree))
@@ -73,7 +73,7 @@ function _buildstorednodeplan(
         @threads for node in LevelIterator(tree, level)
             nodeindex = node - rootoffset
 
-            if _storenode(node)
+            if storenode(node)
                 storenodesarray[nodeindex] = true
                 @lock lk push!(levelnodes, node)
             end
@@ -81,7 +81,7 @@ function _buildstorednodeplan(
             storenodesarray[nodeindex] && continue
 
             for parent in ParentUpwardsIterator(tree, node)
-                if _storenode(parent)
+                if storenode(parent)
                     @lock lk push!(levelnodes, node)
                     break
                 end
@@ -108,4 +108,66 @@ function _buildstorednodeplan(
     return _materializestorednodeplan(
         kind, visitnodes, rawlevels, storenodesarray, rootoffset, tree
     )
+end
+
+"""
+    _blockvisitnodes(tree, flags)
+
+Return the nodes visited by a plan that stores the nodes marked in `flags`: the marked
+nodes and all their descendants.
+
+Returns the nodes per level, the corresponding tree levels, and the flags of all
+visited nodes.
+"""
+function _blockvisitnodes(tree, flags)
+    active = copy(flags)
+    offset = root(tree) - 1
+    counts = zeros(Int, numberoflevels(tree))
+    for node in Iterators.reverse(treeindex(tree).depthfirstnodes)
+        parentnode = parent(tree, node)
+        if !iszero(parentnode) && active[parentnode - offset]
+            active[node - offset] = true
+        end
+        counts[leveltolevelid(tree, level(tree, node))] += active[node - offset]
+    end
+    # Levels are listed from the root downwards and the nodes of a level in `nodesatlevel`
+    # order, so the visiting order is fixed. The predicate-based `_buildstorednodeplan`
+    # collects the nodes of a level in threaded loops, so there this order is not fixed.
+    visitnodes, visitlevels = Vector{Int}[], Int[]
+    for treelevel in levels(tree)
+        n = counts[leveltolevelid(tree, treelevel)]
+        iszero(n) && continue
+        selected = Vector{Int}(undef, n)
+        k = 0
+        for node in nodesatlevel(tree, treelevel)
+            active[node - offset] || continue
+            k += 1
+            selected[k] = node
+        end
+        push!(visitnodes, selected)
+        push!(visitlevels, treelevel)
+    end
+    return visitnodes, visitlevels, active
+end
+
+function _buildstorednodeplan(kind::StoredNodePlanBuildKind, tree, flags::Vector{Bool})
+    nodes, levels, _ = _blockvisitnodes(tree, flags)
+    _orderstorednodevisits!(kind, nodes, levels)
+    levels = _validatestorednodelevels(kind, levels)
+    _checkemptystorednodeplan(kind, nodes, levels)
+    return _materializestorednodeplan(kind, nodes, levels, flags, root(tree) - 1, tree)
+end
+
+function _buildstorednodeplan(
+    kind::StoredNodePlanBuildKind, tree, interactions::BlockInteractions
+)
+    flags = zeros(Bool, numberofnodes(tree))
+    offset = root(tree) - 1
+    _foreachpair(
+        interactions.wellseparated, interactions.galerkinsymmetric
+    ) do receivingnode, translatingnode
+        flags[_storednodeofpair(kind, receivingnode, translatingnode) - offset] = true
+        return nothing
+    end
+    return _buildstorednodeplan(kind, tree, flags)
 end

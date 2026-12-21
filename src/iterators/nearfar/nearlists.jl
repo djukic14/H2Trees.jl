@@ -112,3 +112,38 @@ The set of nodes a near filter for `node` should be applied to: every node at it
 """
 _nearcandidates(::Nothing, tree, node) = LevelIterator(tree, level(tree, node))
 _nearcandidates(cache::NearListCache, tree, node) = cache[node]
+
+# Near-only sweep retained for near assembly; the consumer still applies its predicate.
+function _nearlists(tree, predicate)
+    offset = root(tree) - 1
+    lists = Vector{Vector{Int}}(undef, numberofnodes(tree))
+    candidatescratch, nearscratch = Int[], Int[]
+    for (levelid, treelevel) in enumerate(levels(tree))
+        levelnodes = LevelIterator(tree, treelevel)
+        for node in levelnodes
+            candidates = if levelid == 1
+                levelnodes
+            else
+                _appendchildrenofnearparents!(candidatescratch, tree, node, lists, offset)
+            end
+            empty!(nearscratch)
+            for candidate in candidates
+                if predicate(tree, node, candidate) || predicate(tree, candidate, node)
+                    push!(nearscratch, candidate)
+                end
+            end
+            lists[node - offset] = copy(sort!(nearscratch))
+        end
+    end
+    return lists
+end
+
+function _appendchildrenofnearparents!(buffer, tree, node, nearlists, offset)
+    empty!(buffer)
+    nodeparent = parent(tree, node)
+    iszero(nodeparent) && return buffer
+    for nearparent in nearlists[nodeparent - offset]
+        append!(buffer, children(tree, nearparent))
+    end
+    return buffer
+end

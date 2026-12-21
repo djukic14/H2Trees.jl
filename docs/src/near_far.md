@@ -3,7 +3,7 @@
 `isnear(tree, nodea, nodeb)` decides whether two nodes are treated as near-field (direct
 interaction) or far-field (translated). `isfar` is its negation. Everything that walks near/far
 structure — [`NearNodeIterator`](@ref), [`FarNodeIterator`](@ref),
-[`WellSeparatedIterator`](@ref), [`H2Trees.PlanBuilder`](@ref),
+[`blockinteractions`](@ref), [`H2Trees.PlanBuilder`](@ref),
 [`H2Trees.checkadmissibility`](@ref) — is built on the same predicate.
 
 ## Two shapes
@@ -55,5 +55,5 @@ nothing #hide
 ```
 
 `additionalbufferboxes` widens the near field by that many extra half-sizes; `PlanBuilder`'s
-translating-nodes iterator and aggregation-node rule both derive from `isnear`, so overriding it
+interactions and aggregation-node rule both derive from `isnear`, so overriding it
 here keeps the whole plan consistent.

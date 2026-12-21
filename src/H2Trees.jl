@@ -120,8 +120,6 @@ include("iterators/nearfar/nearinteractions.jl")
 include("iterators/nearfar/isnear.jl")
 include("iterators/nearfar/nearlists.jl")
 
-include("iterators/WellSeparatedIterator.jl")
-
 include("plans/plans.jl")
 
 include("translations/latticesymmetry.jl")
@@ -141,6 +139,7 @@ include("treebuilders.jl")
 export AggregatePlan, AggregateTranslatePlan, DisaggregatePlan, DisaggregateTranslatePlan
 export checkadmissibility, AdmissibilityReport, AdmissibilityFinding
 export PlanBuilder, PlanSet, buildplans
+export blockinteractions, BlockInteractions
 export GalerkinPlanFamily, PetrovPlanFamily, planfamily
 export trialaggregationplan, testdisaggregationplan, testaggregationplan
 export trialdisaggregationplan, relevantlevels, mintranslationlevel

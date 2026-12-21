@@ -8,15 +8,6 @@ using BEAST
 
 include(joinpath(pkgdir(H2Trees), "test", "testutils.jl"))
 
-@testset "WellSeparatedIterator validation" begin
-    @test_throws ArgumentError H2Trees.WellSeparatedIterator(;
-        isnear=nothing, iswellseparated=nothing
-    )
-    @test_throws ArgumentError H2Trees.WellSeparatedIterator(;
-        isnear=H2Trees.isnear(), iswellseparated=H2Trees.iswellseparated()
-    )
-end
-
 @testset "Depth First Iterator" begin
     λ = 1.0
 
@@ -164,27 +155,6 @@ end
 
         for centernode in eachindex(tree.nodes)
             centernode = centernode + root - 1
-            for node in H2Trees.TranslatingNodesIterator(tree, centernode)
-                @test H2Trees.level(tree, node) == H2Trees.level(tree, centernode)
-                @test !H2Trees.isnear(tree, node, centernode)
-
-                parentsnodes = collect(H2Trees.ParentUpwardsIterator(tree, node))
-                parentscenternode = collect(H2Trees.ParentUpwardsIterator(tree, centernode))
-
-                for i in eachindex(parentsnodes)
-                    @test H2Trees.level(tree, parentsnodes[i]) ==
-                        H2Trees.level(tree, parentscenternode[i])
-                    @test H2Trees.isnear(tree, parentsnodes[i], parentscenternode[i])
-                end
-            end
-
-            translatingnodes = collect(H2Trees.TranslatingNodesIterator(tree, centernode))
-            nottranslatingnodes = collect(
-                H2Trees.NotTranslatingNodesIterator(tree, centernode)
-            )
-
-            @test sort([translatingnodes; nottranslatingnodes]) ==
-                Array(H2Trees.LevelIterator(tree, H2Trees.level(tree, centernode)))
 
             for node in H2Trees.FarNodeIterator(tree, centernode)
                 @test H2Trees.level(tree, node) == H2Trees.level(tree, centernode)
@@ -239,64 +209,8 @@ end
                     additionalbufferboxes=additionalbufferboxes,
                 )
 
-            iswellseparatedfilter =
-                (tree, node, testnode) -> H2Trees.iswellseparated(
-                    tree, node, testnode, H2Trees.isTwoNTree(); isnear=isnearfilter
-                )
-
-            isnotwellseparatedfilter =
-                (tree, node, testnode) ->
-                    !H2Trees.iswellseparated(
-                        tree, node, testnode, H2Trees.isTwoNTree(); isnear=isnearfilter
-                    )
-
             for centernode in eachindex(tree.nodes)
                 centernode = centernode + root - 1
-                translatingnodes = collect(
-                    H2Trees.TranslatingNodesIterator(
-                        tree, centernode; iswellseparated=iswellseparatedfilter
-                    ),
-                )
-
-                nottranslatingnodes = collect(
-                    H2Trees.NotTranslatingNodesIterator(
-                        tree, centernode; isnotwellseparated=isnotwellseparatedfilter
-                    ),
-                )
-
-                @test sort([translatingnodes; nottranslatingnodes]) ==
-                    Array(H2Trees.LevelIterator(tree, H2Trees.level(tree, centernode)))
-
-                for testnode in H2Trees.TranslatingNodesIterator(
-                    tree, centernode; iswellseparated=iswellseparatedfilter
-                )
-                    @test H2Trees.level(tree, testnode) == H2Trees.level(tree, centernode)
-
-                    @test !H2Trees.isnear(
-                        tree,
-                        testnode,
-                        centernode,
-                        H2Trees.isTwoNTree();
-                        additionalbufferboxes=additionalbufferboxes,
-                    )
-
-                    parentstestnode = collect(H2Trees.ParentUpwardsIterator(tree, testnode))
-                    parentscenternode = collect(
-                        H2Trees.ParentUpwardsIterator(tree, centernode)
-                    )
-
-                    for i in eachindex(parentstestnode)
-                        @test H2Trees.level(tree, parentstestnode[i]) ==
-                            H2Trees.level(tree, parentscenternode[i])
-                        @test H2Trees.isnear(
-                            tree,
-                            parentstestnode[i],
-                            parentscenternode[i],
-                            H2Trees.isTwoNTree();
-                            additionalbufferboxes=additionalbufferboxes,
-                        )
-                    end
-                end
                 for node in H2Trees.FarNodeIterator(tree, centernode; isfar=isfarfilter)
                     @test H2Trees.level(tree, node) == H2Trees.level(tree, centernode)
                     @test !H2Trees.isnear(
@@ -437,44 +351,6 @@ end
     @test_nowarn display(tree)
 
     for trialnode in eachindex(H2Trees.trialtree(tree).nodes)
-        for testnode in H2Trees.TranslatingNodesIterator(tree, trialnode)
-            @test H2Trees.level(testtree, testnode) == H2Trees.level(trialtree, trialnode)
-            @test !H2Trees.isnear(
-                testtree,
-                trialtree,
-                testnode,
-                trialnode,
-                H2Trees.isTwoNTree(),
-                H2Trees.isTwoNTree();
-            )
-            parentstestnode = collect(H2Trees.ParentUpwardsIterator(testtree, testnode))
-            parentstrialnode = collect(H2Trees.ParentUpwardsIterator(trialtree, trialnode))
-
-            parentstestnode == [] && continue
-            parentstrialnode == [] && continue
-            for i in eachindex(parentstestnode)
-                @test H2Trees.level(testtree, parentstestnode[i]) ==
-                    H2Trees.level(trialtree, parentstrialnode[i])
-                @test H2Trees.isnear(
-                    testtree,
-                    trialtree,
-                    parentstestnode[i],
-                    parentstrialnode[i],
-                    H2Trees.isTwoNTree(),
-                    H2Trees.isTwoNTree();
-                )
-            end
-        end
-
-        translatingnodes = collect(H2Trees.TranslatingNodesIterator(tree, trialnode))
-        nottranslatingnodes = collect(H2Trees.NotTranslatingNodesIterator(tree, trialnode))
-
-        @test sort([translatingnodes; nottranslatingnodes]) ==
-            Array(H2Trees.LevelIterator(testtree, H2Trees.level(trialtree, trialnode)))
-
-        @test collect(H2Trees.NotTranslatingNodesIterator(tree, trialnode)) ==
-            collect(H2Trees.NotTranslatingNodesIterator(testtree, trialtree, trialnode))
-
         @test collect(H2Trees.NearNodeIterator(tree, trialnode)) ==
             collect(H2Trees.NearNodeIterator(testtree, trialtree, trialnode))
         for testnode in H2Trees.FarNodeIterator(tree, trialnode)
@@ -558,95 +434,7 @@ end
                 additionalbufferboxes=additionalbufferboxes,
             )
 
-        iswellseparatedfilter =
-            (testtree, trialtree, testnode, trialnode) -> H2Trees.iswellseparated(
-                testtree,
-                trialtree,
-                testnode,
-                trialnode,
-                H2Trees.isTwoNTree(),
-                H2Trees.isTwoNTree();
-                isnear=isnearfilter,
-            )
-
-        isnotwellseparatedfilter =
-            (testtree, trialtree, testnode, trialnode) ->
-                !H2Trees.iswellseparated(
-                    testtree,
-                    trialtree,
-                    testnode,
-                    trialnode,
-                    H2Trees.isTwoNTree(),
-                    H2Trees.isTwoNTree();
-                    isnear=isnearfilter,
-                )
-
         for trialnode in eachindex(H2Trees.trialtree(tree).nodes)
-            translatingnodes = collect(
-                H2Trees.TranslatingNodesIterator(
-                    tree, trialnode; iswellseparated=iswellseparatedfilter
-                ),
-            )
-            nottranslatingnodes = collect(
-                H2Trees.NotTranslatingNodesIterator(
-                    tree, trialnode; isnotwellseparated=isnotwellseparatedfilter
-                ),
-            )
-
-            @test sort([translatingnodes; nottranslatingnodes]) == Array(
-                H2Trees.LevelIterator(testtree, H2Trees.level(trialtree, trialnode))
-            )
-
-            @test collect(
-                H2Trees.NotTranslatingNodesIterator(
-                    tree, trialnode; isnotwellseparated=isnotwellseparatedfilter
-                ),
-            ) == collect(
-                H2Trees.NotTranslatingNodesIterator(
-                    testtree,
-                    trialtree,
-                    trialnode;
-                    isnotwellseparated=isnotwellseparatedfilter,
-                ),
-            )
-
-            for testnode in H2Trees.TranslatingNodesIterator(
-                tree, trialnode; iswellseparated=iswellseparatedfilter
-            )
-                @test H2Trees.level(testtree, testnode) ==
-                    H2Trees.level(trialtree, trialnode)
-                @test !H2Trees.isnear(
-                    testtree,
-                    trialtree,
-                    testnode,
-                    trialnode,
-                    H2Trees.isTwoNTree(),
-                    H2Trees.isTwoNTree();
-                    additionalbufferboxes=additionalbufferboxes,
-                )
-
-                parentstestnode = collect(H2Trees.ParentUpwardsIterator(testtree, testnode))
-                parentstrialnode = collect(
-                    H2Trees.ParentUpwardsIterator(trialtree, trialnode)
-                )
-
-                parentstestnode == [] && continue
-                parentstrialnode == [] && continue
-                for i in eachindex(parentstestnode)
-                    @test H2Trees.level(testtree, parentstestnode[i]) ==
-                        H2Trees.level(trialtree, parentstrialnode[i])
-                    @test H2Trees.isnear(
-                        testtree,
-                        trialtree,
-                        parentstestnode[i],
-                        parentstrialnode[i],
-                        H2Trees.isTwoNTree(),
-                        H2Trees.isTwoNTree();
-                        additionalbufferboxes=additionalbufferboxes,
-                    )
-                end
-            end
-
             for testnode in H2Trees.FarNodeIterator(tree, trialnode; isfar=isfarfilter)
                 @test H2Trees.level(testtree, testnode) ==
                     H2Trees.level(trialtree, trialnode)
@@ -819,8 +607,6 @@ end
         end
 
         @test TestingUtils.testwellseparatedness(tree)
-
-        @test H2Trees.WellSeparatedIterator(; iswellseparated=1).iswellseparated == 1
     end
 end
 

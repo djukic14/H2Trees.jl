@@ -16,17 +16,15 @@ Its counterpart for a matrix-vector product is [`AggregatePlan`](aggregateplan.m
 
 ## Building a DisaggregateTranslatePlan
 
-Conceptually, `DisaggregateTranslatePlan` is built from a tree and a
-translating-nodes iterator.
+Conceptually, `DisaggregateTranslatePlan` is built from a tree and its [`BlockInteractions`](@ref).
 There are two supported forms:
 
-- `DisaggregateTranslatePlan(tree, TranslatingNodesIterator)`
-- `DisaggregateTranslatePlan(testtree, trialtree, TranslatingNodesIterator)`
+- `DisaggregateTranslatePlan(tree, interactions::BlockInteractions)`
+- `DisaggregateTranslatePlan(testtree, trialtree, interactions::BlockInteractions)`
 
 Single-tree form:
 
-- `TranslatingNodesIterator(node)` provides translating nodes for receiving
-    node `node` in the same tree.
+- `interactions.wellseparated` provides the `(receivingnode, translatingnode)` pairs in the same tree.
 
 Two-tree form:
 
